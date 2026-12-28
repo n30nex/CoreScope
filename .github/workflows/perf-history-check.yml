@@ -1,0 +1,74 @@
+name: Performance history checks
+on:
+  push:
+    branches: [ci/perf-history-20261228]
+    paths: [.github/workflows/perf-history-check.yml]
+permissions: {}
+jobs:
+  history:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: candidate
+    env:
+      CGO_ENABLED: '1'
+      BASE_URL: http://localhost:13581
+      REVISION: c498af40cf9878fceed15202edd4f578ba66d019
+    steps:
+      - name: Check out the pinned revision in an isolated worktree
+        working-directory: .
+        run: |
+          git init -q source
+          git -C source fetch --no-tags -q --depth=1 https://github.com/${{ github.repository }}.git "$REVISION" e4add9b8cfd915a3dd17ce4b374d34127f777cfc
+          git -C source worktree add --detach ../candidate "$REVISION"
+          git -C candidate diff --stat e4add9b8cfd915a3dd17ce4b374d34127f777cfc HEAD
+          git -C candidate diff --check e4add9b8cfd915a3dd17ce4b374d34127f777cfc HEAD
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Check sample retention and rate recovery
+        id: history
+        run: node tests/unit/test-perf-disk-io-1120.js
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        if: success() || failure() && steps.history.outcome == 'failure'
+        with:
+          go-version: '1.27'
+          cache: false
+      - name: Check the dashboard in Chromium on a synthetic database
+        if: success() || failure() && steps.history.outcome == 'failure'
+        shell: bash
+        run: |
+          npm ci --no-audit
+          npx playwright install --with-deps chromium
+          go -C cmd/server build -o "$RUNNER_TEMP/server" .
+          go -C cmd/migrate build -o "$RUNNER_TEMP/migrate" .
+          export PYTHONPATH="$PWD/scripts/api-bench"
+          python3 -c 'import dataset,time; dataset.generate("sample.db", seed=1, epoch=int(time.time()), packets=500, observations=1500, nodes=100, observers=8, days=7)'
+          "$RUNNER_TEMP/migrate" -db sample.db > "$RUNNER_TEMP/migration.log" 2>&1
+          python3 -c 'import dataset; dataset.finish_migrated("sample.db")'
+          mkdir -p "$RUNNER_TEMP/config"
+          echo '{}' > "$RUNNER_TEMP/config/config.json"
+          "$RUNNER_TEMP/server" -config-dir "$RUNNER_TEMP/config" -db sample.db -port 13581 -public public > "$RUNNER_TEMP/dashboard.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl -fsS --retry 30 --retry-delay 1 --retry-connrefused "$BASE_URL/api/healthz" -o /dev/null
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path("tests/e2e/test-e2e-playwright.js")
+          code = source.read_text()
+          preamble = code[:code.index("  await test(", code.index("async function run()"))]
+          cases = code[code.index("  // --- Group: Perf page ---"):code.index("  // Test: Go perf page shows Go Runtime")]
+          assert "Perf rates resume" in cases
+          source.with_name("perf-fixture.js").write_text(preamble + cases + code[code.rindex("  await browser.close();"):])
+          PY
+          node tests/e2e/perf-fixture.js
+          rm tests/e2e/perf-fixture.js
+      - name: Run frontend tests and lint
+        shell: bash
+        run: |
+          npm run lint > "$RUNNER_TEMP/lint.log"
+          node scripts/check-css-vars.js
+          npm test > "$RUNNER_TEMP/tests.log" 2>&1 || { grep -E '❌|^FAIL|^not ok|^Error:|✗' "$RUNNER_TEMP/tests.log" | cut -c1-150 | tail -15; exit 1; }
+          tail -10 "$RUNNER_TEMP/tests.log"
