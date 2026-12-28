@@ -26,6 +26,13 @@ class FrameTest(unittest.TestCase):
                 ("1505AABB", ""), ("15", ""), ("zz02AABB" + payload, ""), ("", ""), (None, "")):
             self.assertEqual(compact_db.header_prefix_len(frame), len(prefix), frame)
 
+    def test_whitespace_must_not_shift_header_offsets(self):
+        bad = "15  00DEADBEEF"
+        good = "150000DEADBEEF"
+        for raw, packet in ((bad, bad), (bad, good), (good, bad)):
+            with self.subTest(raw=raw, packet=packet):
+                self.assertEqual(compact_db.compact_frame(raw, packet), raw)
+
     def test_only_what_can_be_restored(self):
         self.assertEqual(compact_db.compact_frame("1502AABBDEADBEEF", PACKET), b"1502AABB")
         self.assertEqual(compact_db.compact_frame("1502AABB", PACKET), "1502AABB")
