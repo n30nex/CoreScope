@@ -1,13 +1,22 @@
 name: CoreScope 2396 isolated replay
 on:
+  push:
+    branches: [codex/pg2396-replay-20261228]
   pull_request:
     branches: [codex/pg2396-base-20261228]
     types: [opened, synchronize, reopened]
+concurrency:
+  group: isolated-pg2396-replay
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   replay:
-    if: github.repository == 'n30nex/CoreScope' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/pg2396-replay-20261228'
+    if: >-
+      github.repository == 'n30nex/CoreScope' &&
+      (github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'codex/pg2396-replay-20261228'))
     runs-on: ubuntu-latest
     timeout-minutes: 22
     services:
