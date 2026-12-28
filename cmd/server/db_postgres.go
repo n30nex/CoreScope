@@ -176,21 +176,27 @@ func OpenPostgresDBWithStatementTimeout(dsn string, statementTimeoutSec int) (*D
 		return fail("ping failed: %w", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), pgOpenTimeout)
-	defer cancel()
 	if err := verifyPostgresSessionParams(ctx, conn, params); err != nil {
+		cancel()
 		return fail("%w", err)
 	}
 	// The privilege check comes before the schema version: a role that owns
 	// the first schema on its path (one named after it, which the search_path
 	// pin keeps) has no CoreScope tables there, and "start the ingestor
 	// first" would hide what is actually wrong with it.
-	if err := verifyPostgresNoWritePrivilege(ctx, conn); err != nil {
+	err = verifyPostgresNoWritePrivilege(ctx, conn)
+	cancel()
+	if err != nil {
 		return fail("%w", err)
 	}
 	if err := waitForSchema(conn, schemaWait, schemaPoll); err != nil {
 		return fail("%w", err)
 	}
 
+	// The ingestor can take longer than pgOpenTimeout to finish a migration.
+	// Give the post-migration checks their own deadline.
+	ctx, cancel = context.WithTimeout(context.Background(), pgOpenTimeout)
+	defer cancel()
 	d := &DB{conn: conn, pg: true, path: ""}
 	// Same order and reasons as OpenDB (#1901): detect on one pinned
 	// connection and fail loudly, then prepare against the detected schema.
