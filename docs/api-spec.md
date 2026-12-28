@@ -1865,7 +1865,7 @@ Each candidate is checked as two legs, A to relay and relay to B. Common rules a
 | `ha`    | number | `planner.newAntennaM` (10)    | Antenna height at A, metres. Rounded to 1 m and clamped to 1 to 100 |
 | `hb`    | number | `planner.newAntennaM` (10)    | Antenna height at B, metres. Same limits as `ha` |
 | `hr`    | number | `planner.newAntennaM` (10)    | Height of a new relay at an open site, metres. Same limits as `ha` |
-| `range` | number | `planner.defaultRangeKm` (30) | Largest distance in km from the relay to each end. One of `10,15,20,30,40,50,60`, up to `planner.maxLegKm` (the client config's `rangesKm`) |
+| `range` | number | `planner.defaultRangeKm` (30) | Largest distance in km from the relay to each end. Choose a value from the client config's `planner.rangesKm`. The built-in list is `10,15,20,30,40,50,60` up to `planner.maxLegKm` |
 
 The A to B distance is limited to `planner.maxLegKm` (100 km by default). The existing-relay height for nodes without a registered antenna height comes from `planner.existingAntennaM` and is echoed in `params.he`. It is not a query parameter.
 
@@ -1966,7 +1966,7 @@ Abbreviated: the `elev_m` arrays in `direct`, `leg_a` and `leg_b` are truncated 
 | `a required`, `b required` | Point missing |
 | `a must be lat,lon within range`, `b must be lat,lon within range` | Point malformed or out of range |
 | `ha must be a number of metres`, `hb ...`, `hr ...` | Height is not a number |
-| `range must be one of 10,15,20,30,40,50,60` | Range not in the allowed set. The message lists the values allowed up to `planner.maxLegKm` |
+| `range must be one of 10,15,20,30,40,50,60` | Range not in the allowed set. The message lists the configured ranges up to `planner.maxLegKm` |
 | `too_long` | A to B is longer than `planner.maxLegKm` (100 km by default) |
 | `out_of_area` | A or B is not within 50 km of a known node |
 | `too_many_tiles` | The corridor around A and B needs more 1° terrain tiles than the server loads for one request. Any leg up to the maximum length with both ends within latitudes -56 to 60 fits |
@@ -1996,7 +1996,7 @@ Theoretical reach of one candidate repeater site, for the planner's Coverage tab
 | `site`  | string | -                               | **Required.** The site as `lat,lon`. Must be within 50 km of a known node |
 | `h`     | number | `planner.newAntennaM` (10)      | Antenna height at the site, metres. Rounded to 1 m and clamped to 1 to 100 |
 | `rx`    | number | `planner.existingAntennaM` (5)  | Antenna height of the other repeater, for the Repeaters class, and for the links to repeaters without a registered antenna height. Same limits as `h` |
-| `range` | number | `planner.defaultRangeKm` (30)   | Radius in km of the grid and of the link list. One of `10,15,20,30,40,50,60`, up to `planner.maxLegKm` |
+| `range` | number | `planner.defaultRangeKm` (30)   | Radius in km of the grid and of the link list. Choose a value from the client config's `planner.rangesKm` |
 
 ### Response `200`
 
@@ -2039,7 +2039,7 @@ Abbreviated: `cells` is truncated for readability.
 | `params` | The quantised inputs the result was computed with, the radio settings and the users reach curve (`planner.userReach`) |
 | `bbox` | `[s, w, n, e]` of the grid in degrees: the site ± `range_km` |
 | `rows`, `cols` | Grid size. Cell (r, c) is centred in the r-th of `rows` equal latitude bands from the north and the c-th of `cols` equal longitude bands from the west |
-| `cell_km` | Nominal cell size: 0.2 km, or `range_km / 150` above 30 km |
+| `cell_km` | Nominal cell size in km. The grid uses `range_km / 150` with a minimum of 0.2 and a maximum of 0.5 |
 | `cells` | Base64 of `rows × cols` bytes, row 0 north, row-major. Low nibble: Users class 1 to 5 from the handheld reach curve `P(d) = 1 / (1 + exp((ln d - ln d50) / slope))` (1: P below 0.10, 2: below 0.25, 3: below 0.50, 4: below 0.75, 5: 0.75 or more), two classes lower (at least 1) where a 1.5 m receiver is in deep terrain shadow. High nibble: Repeaters class for a receiver at `rx`, from the first-Fresnel clearance of the site-to-cell path: 1 blocked (below -20%), 2 slightly blocked (-20% to 0%), 3 line of sight (0% or more). These bounds differ from the link `verdict` on purpose. A nibble of 0 means no data: outside `range_km`, or no terrain at the cell, the site or the path between |
 | `links` | Known repeaters within `range_km` (rooms and stale repeaters excluded, as in `/api/planner/relay`, and repeaters within 100 m of the site, which are the site itself), nearest first. Each carries `pubkey`, `name`, `lat`, `lon` and a `link` object (see [`/api/planner/relay`](#get-apiplannerrelay)) for the site at `h` to the repeater at its registered antenna height, else `rx`. The `link` has no `elev_m` profile. Always an array |
 | `warnings` | Human-readable notes, for example missing terrain tiles. Always an array |
@@ -2052,7 +2052,7 @@ Abbreviated: `cells` is truncated for readability.
 | `site required` | Site missing |
 | `site must be lat,lon within range` | Site malformed or out of range |
 | `h must be a number of metres`, `rx ...` | Height is not a number |
-| `range must be one of 10,15,20,30,40,50,60` | Range not in the allowed set. The message lists the values allowed up to `planner.maxLegKm` |
+| `range must be one of 10,15,20,30,40,50,60` | Range not in the allowed set. The message lists the configured ranges up to `planner.maxLegKm` |
 | `out_of_area` | The site is not within 50 km of a known node |
 | `too_many_tiles` | The grid needs more 1° terrain tiles than the server loads for one request. Any site within latitudes -56 to 60 at any offered range fits |
 
@@ -2084,7 +2084,7 @@ Each pick is the candidate that gives the best gain under this order, comparing 
 |------------|--------|--------------------------------|-------------|
 | `bbox`     | string | -                              | **Required.** `s,w,n,e` in degrees. Snapped outward to a 0.05° grid. South below north, west below west-east (no antimeridian crossing). Latitude must be within -56 to 60 (SRTM coverage). The snapped box may be at most `planner.maxAreaKm` (100 km by default) on either side |
 | `sites`    | int    | 3                              | Number of suggested sites, 1 to 10 |
-| `range`    | number | `planner.defaultRangeKm` (30)  | Largest link distance in km considered. One of `10,15,20,30,40,50,60`, up to `planner.maxLegKm` |
+| `range`    | number | `planner.defaultRangeKm` (30)  | Largest link distance in km considered. Choose a value from the client config's `planner.rangesKm` |
 | `hr`       | number | `planner.newAntennaM` (10)     | Height of a new site, metres. Rounded to 1 m and clamped to 1 to 100 |
 | `he`       | number | `planner.existingAntennaM` (5) | Assumed mast height of existing repeaters and rooms without a registered antenna height, metres. Same limits as `hr` |
 | `baseline` | string | `predicted`                    | `predicted`: the backbone is every pair in range that terrain says is clear enough, plus observed links. `observed`: only links seen in real neighbour data (score × confidence of at least 0.1) |
@@ -2216,7 +2216,7 @@ With user management on, the repeater details registered on a repeater's page ap
 | `too_many_tiles` | The box plus the node margin needs more 1° terrain tiles than the server loads for one request. Never returned for a box the size check accepts; kept as a safeguard |
 | `no_nodes_in_area` | No repeater or room within 10 km of the box |
 | `sites must be an integer 1-10` | `sites` not an integer in range |
-| `range must be one of 10,15,20,30,40,50,60` | `range` not in the allowed set. The message lists the values allowed up to `planner.maxLegKm` |
+| `range must be one of 10,15,20,30,40,50,60` | `range` not in the allowed set. The message lists the configured ranges up to `planner.maxLegKm` |
 | `hr and he must be numbers of metres` | A height is not a number |
 | `baseline must be predicted or observed` | Unknown `baseline` value |
 | `stale must be 0 or 1` | Unknown `stale` value |
