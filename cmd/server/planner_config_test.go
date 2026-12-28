@@ -266,7 +266,6 @@ func TestPlannerConfigCustomRangesKm(t *testing.T) {
 
 	// maxLegKm: 200 alone still refuses 150 km viewshed and keeps the 12-tile viewshed cap.
 	hNoOptIn := newPlannerHarnessWith(t, PlannerConfig{Enabled: true, MaxLegKm: 200})
-	hNoOptIn.p.fastWait = plannerFastWait
 	if hNoOptIn.p.tiles.Viewshed != 12 {
 		t.Fatalf("maxLegKm 200 without rangesKm: viewshed cap %d, want 12", hNoOptIn.p.tiles.Viewshed)
 	}
@@ -295,7 +294,6 @@ func TestPlannerConfigCustomRangesKm(t *testing.T) {
 	}
 
 	hOptIn := newPlannerHarnessWith(t, optCfg)
-	hOptIn.p.fastWait = plannerFastWait
 	if hOptIn.p.tiles.Viewshed != 28 {
 		t.Fatalf("harness viewshed cap %d, want 28", hOptIn.p.tiles.Viewshed)
 	}
