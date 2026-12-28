@@ -1,0 +1,114 @@
+name: PostgreSQL paired benchmark
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Pinned PostgreSQL candidate
+        type: string
+        default: '2f69b157c0399931a5f86dc974ba03811a99d501'
+        required: true
+  push:
+    branches: [codex/pg2396-replay-20261228]
+  pull_request:
+    branches: [codex/pg2396-base-20261228]
+    types: [opened, synchronize, reopened]
+concurrency:
+  group: isolated-pg2396-replay
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  readiness:
+    if: >-
+      github.repository == 'n30nex/CoreScope' &&
+      (github.ref == 'refs/heads/codex/pg2396-replay-20261228' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'codex/pg2396-replay-20261228'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          ref: a472ba2c6239c2333bfdc978487c87795d61504d
+          sparse-checkout: scripts/api-bench
+      - name: Verify SQLite benchmark readiness and fixture generation
+        run: python3 -B -m unittest discover -v -s scripts/api-bench -p 'test_*.py'
+  replay:
+    if: >-
+      github.repository == 'n30nex/CoreScope' &&
+      ((github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/codex/pg2396-replay-20261228' &&
+      inputs.candidate_sha == '2f69b157c0399931a5f86dc974ba03811a99d501') ||
+      github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'codex/pg2396-replay-20261228'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: corescope
+          POSTGRES_PASSWORD: synthetic
+          POSTGRES_DB: corescope_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U corescope -d corescope_test"
+          --health-interval 3s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27'
+          cache: false
+      - name: Build and check the probe
+        run: |
+          set -eu
+          test -z "$(gofmt -l cmd/ingestor/pg2396_replay_test.go)"
+          go -C cmd/migrate build -o "$RUNNER_TEMP/migrate" .
+          go -C cmd/ingestor test -c -o "$RUNNER_TEMP/probe" .
+      - name: Round trip with 90k synthetic observations
+        env:
+          PG_ADMIN_URL: postgres://corescope@localhost:5432/corescope_test?sslmode=disable
+          PGPASSWORD: synthetic
+          CORESCOPE_DB: replay
+          CORESCOPE_WRITER: corescope_writer
+          CORESCOPE_WRITER_PASSWORD: replay-writer
+          CORESCOPE_READER: corescope_reader
+          CORESCOPE_READER_PASSWORD: replay-reader
+        run: |
+          set -euo pipefail
+          docker run --rm --network host \
+            -e PG_ADMIN_URL -e PGPASSWORD -e CORESCOPE_DB \
+            -e CORESCOPE_WRITER -e CORESCOPE_WRITER_PASSWORD \
+            -e CORESCOPE_READER -e CORESCOPE_READER_PASSWORD \
+            -v "$PWD/scripts/postgres-roles.sh:/roles.sh:ro" \
+            postgres:17-alpine sh /roles.sh
+          PGPASSWORD="$CORESCOPE_WRITER_PASSWORD" python3 -u scripts/api-bench/pg2396_roundtrip.py "$RUNNER_TEMP" 2>&1 | tee "$RUNNER_TEMP/roundtrip.log"
+      - name: Verify ingest parity and replay 3s and 60s outages
+        if: success() || failure()
+        working-directory: cmd/ingestor
+        env:
+          CORESCOPE_TEST_PG_DSN: postgres://corescope:synthetic@127.0.0.1:5432/corescope_test?sslmode=disable
+          CORESCOPE_RUN_OUTAGE: '1'
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/probe" -test.v -test.timeout 5m -test.run '^(TestReplayPG2396|TestReplayPG2396QueuePressure|TestIngestSameOnBothBackends|TestInsertRetryHoldsAfterTransientObservationFailure)$' | tee "$RUNNER_TEMP/probe.log"
+          grep -q 'REPLAY outage=.*submitted=389' "$RUNNER_TEMP/probe.log"
+      - name: Report migration and recovery separately
+        if: always()
+        run: |
+          {
+            echo "### Migration checks"
+            echo '~~~'
+            grep -E 'observations, transmissions|verify: all |^copy seconds|^verify seconds' "$RUNNER_TEMP/roundtrip.log" || echo "No migration result"
+            echo '~~~'
+            echo "### Recovery checks"
+            echo '~~~'
+            grep -E 'REPLAY outage|lossless recovery|--- (PASS|FAIL|SKIP): Test' "$RUNNER_TEMP/probe.log" || echo "No recovery result"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
