@@ -60,8 +60,9 @@ func compactPair(t *testing.T) (full, compact *DB) {
 		for _, r := range all {
 			var raw, resolved interface{} = r.raw, nil
 			if db == compact {
-				raw = packetpath.HeaderPrefixHex(r.raw)
-				if packetpath.ReconstructRawHex(raw.(string), r.packet) != r.raw {
+				prefix := packetpath.HeaderPrefixHex(r.raw)
+				raw = []byte(prefix)
+				if packetpath.ReconstructRawHex(prefix, r.packet) != r.raw {
 					t.Fatalf("observation %d is not restored from %v and %s", r.id, raw, r.packet)
 				}
 			} else if rp := resolvePathForObs(r.path, &StoreTx{PayloadType: &r.payloadType, DecodedJSON: r.dj}, pm); strings.Contains(marshalResolvedPath(rp), `"`) {

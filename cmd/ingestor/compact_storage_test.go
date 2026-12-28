@@ -7,11 +7,14 @@ import (
 	"github.com/meshcore-analyzer/packetpath"
 )
 
-type storedObs struct{ raw, resolved sql.NullString }
+type storedObs struct {
+	raw, resolved sql.NullString
+	storage       string
+}
 
 func storedObservations(t *testing.T, s *Store) []storedObs {
 	t.Helper()
-	rows, err := s.db.Query(`SELECT raw_hex, resolved_path FROM observations ORDER BY id`)
+	rows, err := s.db.Query(`SELECT raw_hex, resolved_path, typeof(raw_hex) FROM observations ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -19,7 +22,7 @@ func storedObservations(t *testing.T, s *Store) []storedObs {
 	var out []storedObs
 	for rows.Next() {
 		var o storedObs
-		if err := rows.Scan(&o.raw, &o.resolved); err != nil {
+		if err := rows.Scan(&o.raw, &o.resolved, &o.storage); err != nil {
 			t.Fatal(err)
 		}
 		out = append(out, o)
@@ -82,6 +85,9 @@ func TestCompactStorageStoresHeaderAndPath(t *testing.T) {
 		t.Fatalf("stored %+v, want header and path only", got)
 	}
 	for i, want := range []string{first, second} {
+		if got[i].storage != "blob" {
+			t.Errorf("observation %d: shortened prefix stored as %s, want blob", i, got[i].storage)
+		}
 		if got[i].resolved.Valid {
 			t.Errorf("observation %d: resolved_path %q, want NULL", i, got[i].resolved.String)
 		}
@@ -105,6 +111,7 @@ func TestCompactStorageStoresHeaderAndPath(t *testing.T) {
 func TestCompactStorageKeepsWhatItCannotRestore(t *testing.T) {
 	for name, frames := range map[string][2]string{
 		"transmission without a frame": {"", "1501AADEADBEEF"},
+		"truncated observation":        {"1500DEADBEEF", "1501AA"},
 		"different payload":            {"1500DEADBEEF", "1501AADEADBEFF"},
 		"other letter case":            {"1500DEADBEEF", "1501aadeadbeef"},
 		"unparsable":                   {"1500DEADBEEF", "15C1AABBCCDDEE"},
@@ -116,7 +123,7 @@ func TestCompactStorageKeepsWhatItCannotRestore(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if got := storedObservations(t, s); len(got) != 2 || got[1].raw.String != frames[1] {
+		if got := storedObservations(t, s); len(got) != 2 || got[1].raw.String != frames[1] || got[1].storage != "text" {
 			t.Errorf("%s: stored %+v, want the second frame whole", name, got)
 		}
 	}

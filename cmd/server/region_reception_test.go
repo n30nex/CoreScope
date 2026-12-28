@@ -231,7 +231,14 @@ func TestNodeRegionPlacementUsesReceivedFrame(t *testing.T) {
 }
 
 func TestNodeRegionPlacementIncompleteFrames(t *testing.T) {
+	t.Run("default", func(t *testing.T) { checkIncompleteFrames(t, false) })
+	t.Run("compact", func(t *testing.T) { checkIncompleteFrames(t, true) })
+}
+
+func checkIncompleteFrames(t *testing.T, compact bool) {
+	t.Helper()
 	db := setupTestDB(t)
+	db.compactStorage = compact
 	defer db.Close()
 	db.hasObsRawHex = true
 	now := time.Now().UTC()
@@ -242,6 +249,10 @@ func TestNodeRegionPlacementIncompleteFrames(t *testing.T) {
 	}
 	scan := NodeRegionPlacement{Basis: RegionBasisObserverScan}
 	const direct, flood, flood2 = "1240ab", "1140ab", "1142aabbccddab"
+	shortened := scan
+	if compact {
+		shortened = zero
+	}
 	cases := []struct {
 		name, canonical string
 		raw, path       any
@@ -257,6 +268,7 @@ func TestNodeRegionPlacementIncompleteFrames(t *testing.T) {
 		{"received-flood-no-path-json", direct, flood2, nil, true, fewest(2)},
 		{"received-malformed", direct, "1240zz", `[]`, false, fewest(0)},
 		{"received-truncated", direct, "1240", nil, false, scan},
+		{"shortened", direct, []byte("1240"), nil, false, shortened},
 		{"received-contradictory-path", direct, direct, `["aa","bb"]`, false, fewest(2)},
 		{"malformed-path", flood, nil, "broken", true, scan},
 	}
@@ -276,6 +288,20 @@ func TestNodeRegionPlacementIncompleteFrames(t *testing.T) {
 	}
 	s.recomputeNodeHomeRegionSets()
 	got := s.GetNodeRegionPlacements()
+	for hash, want := range map[string]string{"received-truncated": "1240", "shortened": "1240"} {
+		if compact && hash == "shortened" {
+			want = direct
+		}
+		frames := db.ObservationRawHexForHash(hash)
+		if len(frames) != 1 {
+			t.Fatalf("%s: expected a single observation", hash)
+		}
+		for _, frame := range frames {
+			if frame != want {
+				t.Errorf("%s: unexpected observation frame", hash)
+			}
+		}
+	}
 	for _, c := range cases {
 		if p := RegionPlacementFor(got, c.name); !reflect.DeepEqual(p, c.want) {
 			t.Errorf("%s: %s, want %s", c.name, placementString(p), placementString(c.want))
