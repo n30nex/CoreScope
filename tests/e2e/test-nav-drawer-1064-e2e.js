@@ -280,10 +280,12 @@ async function edgeSwipe(page, x0, y0, x1, y1, steps) {
       const state = await page.evaluate(() => {
         window.__navDrawer.open();
         return {
+          missing: !window.BuildInfo,
           open: window.__navDrawer.isOpen(),
           label: document.querySelector('[data-nav-drawer-version]').textContent,
         };
       });
+      assert(state.missing, 'the test did not block the build script');
       assert(state.open, 'optional version information blocked navigation');
       assert(state.label === 'CoreScope', 'expected the neutral version label');
     } finally {
