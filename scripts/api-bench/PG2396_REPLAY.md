@@ -32,7 +32,17 @@ The proxy affects only the test writer. The exercise does not stop an
 actual database process, use a broker, or replay any live packet payload.
 It does not measure multi-server throughput, API latency or account migration.
 
-The workflow is restricted to the fork's replay PR against its pinned test base.
-Run the steps from `.github/workflows/pg2396-replay.yml` in an isolated
-Linux environment to reproduce the checks. Never point the role bootstrap
-or test DSN at an existing deployment.
+## Reproduction
+
+On the fork, select **PostgreSQL paired benchmark** and choose branch
+`codex/pg2396-replay-20261228` with candidate
+`2f69b157c0399931a5f86dc974ba03811a99d501`.
+This branch uses its own read-only workflow. It has no publishing or deployment step.
+The replay job only accepts this pinned candidate for manual runs.
+The independent readiness job runs the API benchmark suite on the observation-count
+fix at `3a226a2d076a05a15f83146f4cd34d3ddc4116e7`.
+
+The steps in `.github/workflows/postgres-benchmark.yml` also work in an isolated
+Linux environment with Go, cgo, Docker, Python 3 and the disposable PostgreSQL 17
+service described in the workflow. Never point the role bootstrap or test DSN
+at an existing deployment.
