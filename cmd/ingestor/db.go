@@ -1413,9 +1413,11 @@ func (s *Store) InsertTransmission(data *PacketData) (bool, error) {
 		}
 	}
 
-	obsRawHex := data.RawHex
+	var obsRawHex any
 	if s.compactStorage {
 		obsRawHex = compactFrame(tx, txID, isNew, data.RawHex)
+	} else {
+		obsRawHex = nilIfEmpty(data.RawHex)
 	}
 
 	// Insert observation.
@@ -1426,7 +1428,7 @@ func (s *Store) InsertTransmission(data *PacketData) (bool, error) {
 	err = tx.Stmt(s.stmtInsertObservation).QueryRow(
 		txID, observerIdx, data.Direction,
 		snr, rssi, data.Score,
-		data.PathJSON, epochTs, nilIfEmpty(obsRawHex),
+		data.PathJSON, epochTs, obsRawHex,
 		nilIfEmpty(resolvedJSON),
 	).Scan(&obsID)
 	if err != nil {
@@ -1458,20 +1460,21 @@ func (s *Store) InsertTransmission(data *PacketData) (bool, error) {
 	return isNew, nil
 }
 
-// compactFrame returns the form of an observation's frame to store with
-// db.compactStorage: header and path only, if the transmission's own frame
-// supplies the rest exactly, else the whole frame.
-func compactFrame(tx *sql.Tx, txID int64, isNew bool, rawHex string) string {
+// Store only a verified prefix as a SQLite BLOB of the original hex digits.
+// Whole frames, even a reception cut off exactly at the header, stay TEXT.
+func compactFrame(tx *sql.Tx, txID int64, isNew bool, rawHex string) any {
 	prefix := packetpath.HeaderPrefixHex(rawHex)
-	if isNew || len(prefix) == len(rawHex) {
-		return prefix
+	if len(prefix) == len(rawHex) {
+		return nilIfEmpty(rawHex)
 	}
-	var packetRawHex string
-	if err := tx.QueryRow(`SELECT raw_hex FROM transmissions WHERE id = ?`, txID).Scan(&packetRawHex); err != nil ||
-		packetpath.ReconstructRawHex(prefix, packetRawHex) != rawHex {
-		return rawHex
+	if !isNew {
+		var packetRawHex string
+		if err := tx.QueryRow(`SELECT raw_hex FROM transmissions WHERE id = ?`, txID).Scan(&packetRawHex); err != nil ||
+			packetpath.ReconstructRawHex(prefix, packetRawHex) != rawHex {
+			return rawHex
+		}
 	}
-	return prefix
+	return []byte(prefix)
 }
 
 // UpsertNode inserts or updates a node.

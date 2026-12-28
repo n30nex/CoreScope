@@ -75,9 +75,11 @@ This is equivalent to `vacuumOnStartup: true` but can be done offline.
 Off by default. With `db.compactStorage: true` the ingestor stores two columns of
 each new observation in a shorter form:
 
-- `raw_hex` holds the frame's header and path only. The payload is the same in
-  every copy of a packet and stays in `transmissions.raw_hex`; the server puts the
-  two together. A frame that this could not restore exactly is stored whole.
+- A shortened `raw_hex` holds the header and path as a SQLite BLOB containing
+  the original hex digits. The server adds the payload from `transmissions.raw_hex`
+  only for that storage class. Ordinary TEXT rows stay as received, including
+  frames that end exactly at the header. A frame that cannot be restored
+  exactly stays whole.
 - `resolved_path` stays empty. The server resolves the path when it shows the
   packet.
 
@@ -89,8 +91,11 @@ What you give up:
 - An old packet shows the nodes its hops mean **now**, not those they meant when it
   was heard: a relay that has left the node list since is no longer named, and a hop
   that a new node made ambiguous is not either.
-- Other programs that read the database, and the `packets_v` view, get the shortened
-  frames.
+- Other readers, including the `packets_v` view, get the shortened frames.
+  Preserve the SQLite storage class when copying data. Casting a prefix to TEXT
+  loses the marker. Older experimental compact databases with unmarked TEXT
+  prefixes cannot distinguish them from truncated receptions. To convert those
+  rows safely, start from a backup of the original full frames.
 - Switching it off again stops compacting new observations, but observations
   already stored in compact form keep their shortened frames and empty resolved
   paths while the server also has `compactStorage: false`. Leave it enabled on

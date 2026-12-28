@@ -1157,16 +1157,13 @@ func (db *DB) ObservationRawHexForHash(hash string) map[int]string {
 	out := make(map[int]string)
 	for rows.Next() {
 		var id int
-		var hx sql.NullString
+		var hx observationFrame
 		if err := rows.Scan(&id, &hx); err != nil {
 			continue
 		}
 		// Location privacy: a located advert's frame is not served. The test
 		// reads the payload, which db.compactStorage leaves to the transmission.
-		frame := hx.String
-		if db.compactStorage {
-			frame = packetpath.ReconstructRawHex(frame, packetRawHex.String)
-		}
+		frame := hx.wireHex(db.compactStorage, packetRawHex.String)
 		if v := redactObservationFrame(locFuzz, frame); v != "" {
 			out[id] = v
 		}

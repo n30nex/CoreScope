@@ -4,7 +4,7 @@
 With db.compactStorage the ingestor stores new observations in a compact form;
 this does the same to the rows already there:
 
-  observations.raw_hex        header and path only. The payload is the same in
+  observations.raw_hex        header and path as a BLOB of hex digits. The payload is the same in
                               every copy of a packet and stays in
                               transmissions.raw_hex; a row whose frame could not
                               be put back together exactly is left alone.
@@ -51,8 +51,14 @@ def header_prefix_len(raw):
 
 def compact_frame(raw, packet_raw):
     """The stored form of raw, or raw itself if packet_raw could not restore it."""
+    # SQLite keeps bytes as BLOB even in a TEXT column. Only a frame we
+    # actually shorten may acquire that marker. Leave prior conversions alone.
+    if not isinstance(raw, str) or not isinstance(packet_raw, str):
+        return raw
     n, m = header_prefix_len(raw), header_prefix_len(packet_raw)
-    return raw[:n] if n and m and packet_raw[m:] == raw[n:] else raw
+    if n and m and n < len(raw) and raw[n:] == packet_raw[m:] and raw[:n].isascii():
+        return raw[:n].encode("ascii")
+    return raw
 
 
 def mib(n):

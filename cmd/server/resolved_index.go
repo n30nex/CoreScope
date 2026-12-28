@@ -535,14 +535,24 @@ func obsRPJob(m map[string]interface{}, obs *StoreObs, tx *StoreTx) rpJob {
 // resolved paths to us (db.compactStorage).
 func (s *PacketStore) storesCompact() bool { return s.db != nil && s.db.compactStorage }
 
-// obsFrameRaw returns the wire frame of an observation, reconstructing the
-// payload from txRaw only when db.compactStorage is enabled so truncated frames
-// in normal databases are never synthesized into valid ones.
-func (s *PacketStore) obsFrameRaw(obsRaw, txRaw string) string {
-	if s.storesCompact() {
-		return packetpath.ReconstructRawHex(obsRaw, txRaw)
+// observationFrame remembers the SQLite storage class before NullString
+// converts both BLOB and TEXT to string. Only compact writers use BLOB.
+// Reset the flag on every scan: query loops reuse the same destination.
+type observationFrame struct {
+	sql.NullString
+	prefix bool
+}
+
+func (f *observationFrame) Scan(src any) error {
+	_, f.prefix = src.([]byte)
+	return f.NullString.Scan(src)
+}
+
+func (f observationFrame) wireHex(compact bool, txRaw string) string {
+	if compact && f.prefix {
+		return packetpath.ReconstructRawHex(f.String, txRaw)
 	}
-	return obsRaw
+	return f.String
 }
 
 // setJobPath puts the stored path of a job into its map. With db.compactStorage

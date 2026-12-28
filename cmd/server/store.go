@@ -1041,7 +1041,7 @@ func (s *PacketStore) Load() error {
 	var times obsTimes
 	var snr, rssi sql.NullFloat64
 	var score sql.NullInt64
-	var obsRawHex sql.NullString
+	var obsRawHex observationFrame
 	var scopeName sql.NullString
 
 	scanArgs := []interface{}{&txID, &rawHex, &hash, &firstSeen, &routeType, &payloadType,
@@ -1098,7 +1098,7 @@ func (s *PacketStore) Load() error {
 			obsIDStr := nullStrVal(observerID)
 			obsPJ := internPath(nullStrVal(pathJSON))
 
-			n, reception := observedFrameEvidence(s.obsFrameRaw(nullStrVal(obsRawHex), nullStrVal(rawHex)), obsPJ, nullStrVal(direction))
+			n, reception := observedFrameEvidence(obsRawHex.wireHex(s.storesCompact(), nullStrVal(rawHex)), obsPJ, nullStrVal(direction))
 			// Dedup the observation, but retain a later eligible frame's evidence.
 			if obs := tx.mergeObservationEvidence(s.byObsID, oid, obsIDStr, obsPJ, nullStrVal(direction), n); obs != nil {
 				obs.mergeAdvertReception(oid, reception)
@@ -1332,7 +1332,7 @@ func (s *PacketStore) loadChunk(from, to time.Time) error {
 	var times obsTimes
 	var snr, rssi sql.NullFloat64
 	var score sql.NullInt64
-	var obsRawHex sql.NullString
+	var obsRawHex observationFrame
 	var scopeName sql.NullString
 
 	scanArgs := []interface{}{&txID, &rawHex, &hash, &firstSeen, &routeType, &payloadType,
@@ -1383,7 +1383,7 @@ func (s *PacketStore) loadChunk(from, to time.Time) error {
 			obsIDStr := nullStrVal(observerID)
 			obsPJ := internPath(nullStrVal(pathJSON))
 
-			n, reception := observedFrameEvidence(s.obsFrameRaw(nullStrVal(obsRawHex), nullStrVal(rawHex)), obsPJ, nullStrVal(direction))
+			n, reception := observedFrameEvidence(obsRawHex.wireHex(s.storesCompact(), nullStrVal(rawHex)), obsPJ, nullStrVal(direction))
 			if obs := tx.mergeObservationEvidence(localByObsID, oid, obsIDStr, obsPJ, nullStrVal(direction), n); obs != nil {
 				obs.mergeAdvertReception(oid, reception)
 				continue
@@ -3140,7 +3140,7 @@ func (s *PacketStore) ingestNewFromDB(sinceID, limit int, clientCount func() int
 	var times obsTimes
 	var snrVal, rssiVal sql.NullFloat64
 	var scoreVal sql.NullInt64
-	var obsRawHex sql.NullString
+	var obsRawHex observationFrame
 	var scopeName sql.NullString
 
 	scanArgs2 := []interface{}{&txID, &rawHex, &hash, &firstSeen, &routeType, &payloadType,
@@ -3171,7 +3171,7 @@ func (s *PacketStore) ingestNewFromDB(sinceID, limit int, clientCount func() int
 			redactedTxID = txID
 			redRaw, redDecoded, redHidden = redactLocatedAdvert(locFuzz, nullIntPtr(payloadType), nullStrVal(rawHex), nullStrVal(decodedJSON))
 		}
-		n, reception := observedFrameEvidence(s.obsFrameRaw(nullStrVal(obsRawHex), nullStrVal(rawHex)), nullStrVal(pathJSON), nullStrVal(direction))
+		n, reception := observedFrameEvidence(obsRawHex.wireHex(s.storesCompact(), nullStrVal(rawHex)), nullStrVal(pathJSON), nullStrVal(direction))
 		timestamp, unixNano := times.parse(obsTimestamp)
 		tr := tempRow{
 			txID:           txID,
@@ -3491,10 +3491,9 @@ func (s *PacketStore) ingestNewObservations(sinceObsID, limit int, clientCount f
 	obsRHCol2 := ""
 	if s.db.hasObsRawHex {
 		if s.storesCompact() {
-			// The transmission's frame completes one stored without its payload
-			// (db.compactStorage). A longer frame has its own.
-			obsRHCol2 = fmt.Sprintf(`, o.raw_hex, CASE WHEN length(o.raw_hex) <= %d
-				THEN (SELECT raw_hex FROM transmissions WHERE id = o.transmission_id) END`, packetpath.MaxHeaderPrefixLen)
+			// Only a marked prefix needs a lookup, even for a short frame.
+			obsRHCol2 = `, o.raw_hex, CASE WHEN typeof(o.raw_hex) = 'blob'
+				THEN (SELECT raw_hex FROM transmissions WHERE id = o.transmission_id) END`
 		} else {
 			obsRHCol2 = `, o.raw_hex, NULL`
 		}
@@ -3547,7 +3546,8 @@ func (s *PacketStore) ingestNewObservations(sinceObsID, limit int, clientCount f
 	var times obsTimes
 	var snr, rssi sql.NullFloat64
 	var score sql.NullInt64
-	var obsRawHex, rawHex sql.NullString
+	var obsRawHex observationFrame
+	var rawHex sql.NullString
 
 	scanArgs3 := []interface{}{&oid, &txID, &observerID, &observerName, &observerIATA, &direction,
 		&snr, &rssi, &score, &pathJSON, &obsTimestamp}
@@ -3559,7 +3559,7 @@ func (s *PacketStore) ingestNewObservations(sinceObsID, limit int, clientCount f
 			continue
 		}
 
-		n, reception := observedFrameEvidence(s.obsFrameRaw(nullStrVal(obsRawHex), nullStrVal(rawHex)), nullStrVal(pathJSON), nullStrVal(direction))
+		n, reception := observedFrameEvidence(obsRawHex.wireHex(s.storesCompact(), nullStrVal(rawHex)), nullStrVal(pathJSON), nullStrVal(direction))
 		timestamp, unixNano := times.parse(obsTimestamp)
 		obsRows = append(obsRows, obsRow{
 			obsID:          oid,

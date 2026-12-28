@@ -609,7 +609,7 @@ func (s *PacketStore) scanChunk(rows *sql.Rows, relays *relayLoader) (loadedChun
 	var times obsTimes
 	var snr, rssi sql.NullFloat64
 	var score sql.NullInt64
-	var obsRawHex sql.NullString
+	var obsRawHex observationFrame
 	var scopeName sql.NullString
 
 	scanArgs := []interface{}{&txID, &rawHex, &hash, &firstSeen, &routeType, &payloadType,
@@ -656,7 +656,7 @@ func (s *PacketStore) scanChunk(rows *sql.Rows, relays *relayLoader) (loadedChun
 		oid := int(obsID.Int64)
 		obsIDStr := internStr(nullStrVal(observerID))
 		obsPJ := internPath(nullStrVal(pathJSON))
-		n, reception := observedFrameEvidence(s.obsFrameRaw(nullStrVal(obsRawHex), nullStrVal(rawHex)), obsPJ, nullStrVal(direction))
+		n, reception := observedFrameEvidence(obsRawHex.wireHex(s.storesCompact(), nullStrVal(rawHex)), obsPJ, nullStrVal(direction))
 		if obs := tx.mergeObservationEvidence(anonymous, oid, obsIDStr, obsPJ, nullStrVal(direction), n); obs != nil {
 			obs.mergeAdvertReception(oid, reception)
 			continue
