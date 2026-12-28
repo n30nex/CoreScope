@@ -1,5 +1,12 @@
-name: CoreScope 2396 isolated replay
+name: PostgreSQL paired benchmark
 on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Pinned PostgreSQL candidate
+        type: string
+        default: '2f69b157c0399931a5f86dc974ba03811a99d501'
+        required: true
   push:
     branches: [codex/pg2396-replay-20261228]
   pull_request:
@@ -11,10 +18,29 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  readiness:
+    if: >-
+      github.repository == 'n30nex/CoreScope' &&
+      (github.ref == 'refs/heads/codex/pg2396-replay-20261228' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'codex/pg2396-replay-20261228'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          ref: 3a226a2d076a05a15f83146f4cd34d3ddc4116e7
+          sparse-checkout: scripts/api-bench
+      - name: Verify SQLite benchmark readiness and fixture generation
+        run: python3 -B -m unittest discover -v -s scripts/api-bench -p 'test_*.py'
   replay:
     if: >-
       github.repository == 'n30nex/CoreScope' &&
-      (github.event_name == 'push' ||
+      ((github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/codex/pg2396-replay-20261228' &&
+      inputs.candidate_sha == '2f69b157c0399931a5f86dc974ba03811a99d501') ||
+      github.event_name == 'push' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
       github.head_ref == 'codex/pg2396-replay-20261228'))
     runs-on: ubuntu-latest
