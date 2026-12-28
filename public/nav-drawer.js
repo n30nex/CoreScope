@@ -257,7 +257,7 @@
     if (!isWide()) return; // Option A
     // BuildInfo caches /api/health for the page lifetime, so re-opening costs
     // nothing.
-    if (versionEl) fillVersion(versionEl);
+    if (versionEl && window.BuildInfo) fillVersion(versionEl);
     if (!drawerWidth) drawerWidth = drawerEl.getBoundingClientRect().width || 320;
     // Capture the previously-focused element BEFORE we move focus, so close()
     // can restore it. Guard against opening twice (don't overwrite on re-open).
