@@ -4,8 +4,8 @@
 With db.compactStorage the ingestor stores new observations in a compact form;
 this does the same to the rows already there:
 
-  observations.raw_hex        header and path as a BLOB of hex digits. The payload is the same in
-                              every copy of a packet and stays in
+  observations.raw_hex        header and path as a BLOB of hex digits. The
+                              common payload stays in
                               transmissions.raw_hex; a row whose frame could not
                               be put back together exactly is left alone.
   observations.resolved_path  NULL. The server resolves the path when it shows
@@ -25,6 +25,7 @@ space back to the file system and needs twice the size of the database in free
 space next to it; skip it with --no-vacuum.
 """
 import argparse
+import binascii
 import contextlib
 import os
 import shutil
@@ -36,8 +37,9 @@ import time
 def header_prefix_len(raw):
     """packetpath.HeaderPrefixLen: hex characters before the payload, 0 if unknown."""
     try:
-        head = bytes.fromhex(raw[:12])
-    except (ValueError, TypeError):
+        # Fixed offsets must match the Go reader. fromhex skips whitespace.
+        head = binascii.unhexlify(raw[:12])
+    except (binascii.Error, ValueError, TypeError):
         return 0
     at = 5 if head and head[0] & 3 in (0, 3) else 1  # after the transport codes
     if len(head) <= at:
