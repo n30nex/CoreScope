@@ -32,7 +32,7 @@ The proxy affects only the test writer. The exercise does not stop an
 actual database process, use a broker, or replay any live packet payload.
 It does not measure multi-server throughput, API latency or account migration.
 
-The workflow is restricted to pushes on this branch of n30nex/CoreScope.
+The workflow is restricted to the fork's replay PR against its pinned test base.
 Run the steps from `.github/workflows/pg2396-replay.yml` in an isolated
 Linux environment to reproduce the checks. Never point the role bootstrap
 or test DSN at an existing deployment.

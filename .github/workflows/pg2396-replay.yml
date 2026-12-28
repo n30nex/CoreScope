@@ -1,12 +1,13 @@
 name: CoreScope 2396 isolated replay
 on:
-  push:
-    branches: [codex/pg2396-replay-20261228]
+  pull_request:
+    branches: [codex/pg2396-base-20261228]
+    types: [opened, synchronize, reopened]
 permissions:
   contents: read
 jobs:
   replay:
-    if: github.repository == 'n30nex/CoreScope'
+    if: github.repository == 'n30nex/CoreScope' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/pg2396-replay-20261228'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     services:
@@ -19,7 +20,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U corescope -d corescope_test"
+          --health-cmd "pg_isready -h 127.0.0.1 -U corescope -d corescope_test"
           --health-interval 3s --health-timeout 3s --health-retries 20
     steps:
       - uses: actions/checkout@v5

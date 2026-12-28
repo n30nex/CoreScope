@@ -39,8 +39,9 @@ func TestReplayPG2396(t *testing.T) {
 				<-queue.Done()
 			})
 			type result struct {
-				hash string
-				err  error
+				hash      string
+				direction string
+				err       error
 			}
 			results := make(chan result, tc.jobs+1)
 			send := func(i int) {
@@ -55,7 +56,7 @@ func TestReplayPG2396(t *testing.T) {
 				p.Direction = &direction
 				queue.Submit(func() {
 					_, err := insertRetry.insertTransmissionHolding(s, "replay", p, nil)
-					results <- result{p.Hash, err}
+					results <- result{p.Hash, direction, err}
 				})
 			}
 
@@ -75,7 +76,7 @@ func TestReplayPG2396(t *testing.T) {
 				t.Fatal("queue did not drain after reconnect")
 			}
 			close(results)
-			expected := make(map[string]bool)
+			expected := make(map[string]string)
 			var lost []string
 			for r := range results {
 				switch {
@@ -84,26 +85,26 @@ func TestReplayPG2396(t *testing.T) {
 				case r.err != nil:
 					t.Fatalf("unexpected error at %s: %v", r.hash, r.err)
 				default:
-					expected[r.hash] = true
+					expected[r.hash] = r.direction
 				}
 			}
 			sentinel := fmt.Sprintf("%016x", tc.jobs+1)
-			if !expected[sentinel] || queue.Dropped() != 0 || len(expected)+len(lost) != tc.jobs+1 {
+			if expected[sentinel] == "" || queue.Dropped() != 0 || len(expected)+len(lost) != tc.jobs+1 {
 				t.Fatalf("queue drops=%d results=%d sentinel=%v", queue.Dropped(), len(expected)+len(lost), expected[sentinel])
 			}
 			tx, obs := countPacketRows(t, s)
-			rows, err := s.db.Query("SELECT t.hash FROM transmissions t JOIN observations o ON o.transmission_id=t.id JOIN observers r ON r.idx=o.observer_idx WHERE r.id='synthetic-receiver'")
+			rows, err := s.db.Query("SELECT t.hash, o.direction FROM transmissions t JOIN observations o ON o.transmission_id=t.id JOIN observers r ON r.idx=o.observer_idx WHERE r.id='synthetic-receiver'")
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer rows.Close()
 			for rows.Next() {
-				var h string
-				if err := rows.Scan(&h); err != nil {
+				var h, direction string
+				if err := rows.Scan(&h, &direction); err != nil {
 					t.Fatal(err)
 				}
-				if !expected[h] {
-					t.Fatalf("duplicate or unexpected observation %s", h)
+				if expected[h] == "" || expected[h] != direction {
+					t.Fatalf("duplicate, unexpected or wrong-direction observation %s/%s", h, direction)
 				}
 				delete(expected, h)
 			}
