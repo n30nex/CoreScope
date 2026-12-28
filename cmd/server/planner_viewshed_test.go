@@ -107,11 +107,13 @@ func TestRepeaterClass(t *testing.T) {
 }
 
 func TestViewshedCellKm(t *testing.T) {
-	if got := viewshedCellKm(10); got != 0.2 {
-		t.Errorf("viewshedCellKm(10) = %v, want 0.2", got)
-	}
-	if got := viewshedCellKm(100); math.Abs(got-100.0/150) > 1e-12 {
-		t.Errorf("viewshedCellKm(100) = %v, want %v", got, 100.0/150)
+	for _, tc := range []struct{ km, want float64 }{
+		{10, 0.2}, {30, 0.2}, {60, 0.4}, {75, 0.5},
+		{100, 0.5}, {150, 0.5}, {200, 0.5},
+	} {
+		if got := viewshedCellKm(tc.km); got != tc.want {
+			t.Errorf("viewshedCellKm(%g) = %g, want %g", tc.km, got, tc.want)
+		}
 	}
 }
 

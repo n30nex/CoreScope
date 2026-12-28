@@ -297,8 +297,10 @@ func TestPlannerConfigCustomRangesKm(t *testing.T) {
 	if hOptIn.p.tiles.Viewshed != 28 {
 		t.Fatalf("harness viewshed cap %d, want 28", hOptIn.p.tiles.Viewshed)
 	}
-	if w := hOptIn.get(vs150, ip); w.Code != http.StatusOK {
-		t.Fatalf("viewshed 150 with opt-in: %d %s", w.Code, w.Body.String())
+	w := hOptIn.pollUntil(t, vs150, ip, http.StatusOK)
+	resp, _ := decodeViewshed(t, w)
+	if resp.Params.RangeKm != 150 || resp.CellKm != 0.5 {
+		t.Fatalf("opt-in viewshed: range %g cell %g, want 150 and 0.5", resp.Params.RangeKm, resp.CellKm)
 	}
 
 	// Invalid entries are dropped with warnings; all-invalid falls back to defaults.
