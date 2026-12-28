@@ -57,3 +57,32 @@ func TestWaitForSchemaOtherErrorsReturnAtOnce(t *testing.T) {
 		t.Errorf("waitForSchema took %s on a closed pool; it should not wait", time.Since(start))
 	}
 }
+
+// The wait for the ingestor can outlast the budget for any single startup
+// check. Exercise the checks after the wait, not just waitForSchema itself.
+func TestOpenPostgresDBAfterSlowSchema(t *testing.T) {
+	seed := pgSchemaSeed(t)
+	_, _, dsn := pgTestRole(t, seed, pgReadOnlyGrants...)
+	if _, err := seed.Exec("UPDATE schema_version SET version = 0 WHERE version = $1", pgschema.LatestVersion); err != nil {
+		t.Fatal(err)
+	}
+	restored := make(chan error, 1)
+	go func() {
+		time.Sleep(pgOpenTimeout + time.Second)
+		_, err := seed.Exec("UPDATE schema_version SET version = $1 WHERE version = 0", pgschema.LatestVersion)
+		restored <- err
+	}()
+	db, err := OpenPostgresDB(dsn)
+	if db != nil {
+		defer db.Close()
+	}
+	if restoreErr := <-restored; restoreErr != nil {
+		t.Fatal(restoreErr)
+	}
+	if err != nil {
+		t.Fatalf("open after schema became ready: %v", err)
+	}
+	if db.stmtCountTransmissions == nil {
+		t.Error("missing prepared statement after schema wait")
+	}
+}
