@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-          ref: 3a226a2d076a05a15f83146f4cd34d3ddc4116e7
+          ref: a472ba2c6239c2333bfdc978487c87795d61504d
           sparse-checkout: scripts/api-bench
       - name: Verify SQLite benchmark readiness and fixture generation
         run: python3 -B -m unittest discover -v -s scripts/api-bench -p 'test_*.py'
@@ -68,7 +68,7 @@ jobs:
       - name: Build and check the probe
         run: |
           set -eu
-          gofmt -d cmd/ingestor/pg2396_replay_test.go
+          test -z "$(gofmt -l cmd/ingestor/pg2396_replay_test.go)"
           go -C cmd/migrate build -o "$RUNNER_TEMP/migrate" .
           go -C cmd/ingestor test -c -o "$RUNNER_TEMP/probe" .
       - name: Round trip with 90k synthetic observations
@@ -97,7 +97,7 @@ jobs:
           CORESCOPE_RUN_OUTAGE: '1'
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/probe" -test.v -test.timeout 5m -test.run '^(TestReplayPG2396|TestIngestSameOnBothBackends|TestInsertRetryHoldsAfterTransientObservationFailure)$' | tee "$RUNNER_TEMP/probe.log"
+          "$RUNNER_TEMP/probe" -test.v -test.timeout 5m -test.run '^(TestReplayPG2396|TestReplayPG2396QueuePressure|TestIngestSameOnBothBackends|TestInsertRetryHoldsAfterTransientObservationFailure)$' | tee "$RUNNER_TEMP/probe.log"
           grep -q 'REPLAY outage=.*submitted=389' "$RUNNER_TEMP/probe.log"
       - name: Report migration and recovery separately
         if: always()

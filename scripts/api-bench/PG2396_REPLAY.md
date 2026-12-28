@@ -32,6 +32,27 @@ The proxy affects only the test writer. The exercise does not stop an
 actual database process, use a broker, or replay any live packet payload.
 It does not measure multi-server throughput, API latency or account migration.
 
+## Queue pressure
+
+The separate `TestReplayPG2396QueuePressure` probe uses the same writer,
+proxy, traffic and retry clock with only 128 pending slots. This is a stress
+case. The ingestor default is 50,000. The 3-second run still requires all
+20 writes. The 60-second run must fill the queue and account for all 389
+submissions as persisted observations, expired retries or queue drops.
+
+The probe waits for pending traffic to clear before checking recovery so
+a full queue cannot discard the sentinel. It checks the stored hashes and
+directions and requires the recovery write to succeed. A pass here means
+the losses are accounted for. The original lossless test remains separate.
+
+With the same disposable PostgreSQL service and test environment as the
+replay job, run the pressure case by itself with the following command.
+
+```sh
+CORESCOPE_RUN_OUTAGE=1 go -C cmd/ingestor test -count=1 -timeout=5m -v \
+  -run '^TestReplayPG2396QueuePressure$' .
+```
+
 ## Reproduction
 
 On the fork, select **PostgreSQL paired benchmark** and choose branch
@@ -40,7 +61,7 @@ On the fork, select **PostgreSQL paired benchmark** and choose branch
 This branch uses its own read-only workflow. It has no publishing or deployment step.
 The replay job only accepts this pinned candidate for manual runs.
 The independent readiness job runs the API benchmark suite on the observation-count
-fix at `3a226a2d076a05a15f83146f4cd34d3ddc4116e7`.
+fix at `a472ba2c6239c2333bfdc978487c87795d61504d`.
 
 The steps in `.github/workflows/postgres-benchmark.yml` also work in an isolated
 Linux environment with Go, cgo, Docker, Python 3 and the disposable PostgreSQL 17

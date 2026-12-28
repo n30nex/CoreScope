@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -12,6 +13,16 @@ import (
 // driver and writer against a disposable schema. Only the local proxy is cut.
 // Each job has a distinct hash so the database cannot deduplicate a loss.
 func TestReplayPG2396(t *testing.T) {
+	replayPG2396(t, 0)
+}
+
+// Force the pending queue to fill on the long cut. This measures the split
+// between queue drops and retry expiries, not a lossless recovery target.
+func TestReplayPG2396QueuePressure(t *testing.T) {
+	replayPG2396(t, 128)
+}
+
+func replayPG2396(t *testing.T, limit int) {
 	if os.Getenv("CORESCOPE_RUN_OUTAGE") != "1" {
 		t.Skip("set CORESCOPE_RUN_OUTAGE=1 on an isolated PostgreSQL test instance")
 	}
@@ -31,10 +42,18 @@ func TestReplayPG2396(t *testing.T) {
 			if err := s.UpsertObserver(id, "Replay", "YKF", nil); err != nil {
 				t.Fatal(err)
 			}
-			queue := NewIngestBuffer(tc.jobs + 2)
+			capacity := tc.jobs + 2
+			if limit > 0 {
+				capacity = limit
+			}
+			queue := NewIngestBuffer(capacity)
+			var abort atomic.Bool
 			queue.Start()
 			queue.Ready()
 			t.Cleanup(func() {
+				// A failed reconnect must not spend a full retry budget on
+				// every queued write while Stop drains the worker.
+				abort.Store(true)
 				queue.Stop()
 				<-queue.Done()
 			})
@@ -55,6 +74,9 @@ func TestReplayPG2396(t *testing.T) {
 				}
 				p.Direction = &direction
 				queue.Submit(func() {
+					if abort.Load() {
+						return
+					}
 					_, err := insertRetry.insertTransmissionHolding(s, "replay", p, nil)
 					results <- result{p.Hash, direction, err}
 				})
@@ -69,6 +91,22 @@ func TestReplayPG2396(t *testing.T) {
 			time.Sleep(time.Until(start.Add(tc.down)))
 			proxy.restore()
 			elapsed := time.Since(start)
+			// The recovery check and the drain marker must not compete for
+			// the final slots in a deliberately saturated queue.
+			drops := int(queue.Dropped())
+			pressure := tc.jobs > capacity
+			if pressure != (drops > 0) {
+				t.Fatalf("unexpected queue pressure: capacity=%d drops=%d", capacity, drops)
+			}
+			if pressure {
+				deadline := time.Now().Add(45 * time.Second)
+				for queue.Pending() > 0 {
+					if time.Now().After(deadline) {
+						t.Fatal("queue remained backlogged after reconnect")
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
 			send(tc.jobs) // independent recovery sentinel
 			select {
 			case <-pgReplayDrained(queue):
@@ -89,7 +127,7 @@ func TestReplayPG2396(t *testing.T) {
 				}
 			}
 			sentinel := fmt.Sprintf("%016x", tc.jobs+1)
-			if expected[sentinel] == "" || queue.Dropped() != 0 || len(expected)+len(lost) != tc.jobs+1 {
+			if expected[sentinel] == "" || int(queue.Dropped()) != drops || len(expected)+len(lost)+drops != tc.jobs+1 {
 				t.Fatalf("queue drops=%d results=%d sentinel=%v", queue.Dropped(), len(expected)+len(lost), expected[sentinel])
 			}
 			tx, obs := countPacketRows(t, s)
@@ -112,11 +150,11 @@ func TestReplayPG2396(t *testing.T) {
 				t.Fatal(err)
 			}
 			giveUps := s.Stats.InsertRetryGiveUps.Load()
-			t.Logf("REPLAY outage=%s submitted=%d persisted=%d giveUps=%d queueDrops=%d missing=%v recovery=ok", elapsed.Round(time.Millisecond), tc.jobs, obs-1, giveUps, queue.Dropped(), lost)
-			if len(expected) != 0 || tx != obs || obs+len(lost) != tc.jobs+1 || giveUps != int64(len(lost)) {
+			t.Logf("REPLAY outage=%s submitted=%d persisted=%d giveUps=%d queueDrops=%d missing=%v recovery=ok capacity=%d", elapsed.Round(time.Millisecond), tc.jobs, obs-1, giveUps, queue.Dropped(), lost, capacity)
+			if len(expected) != 0 || tx != obs || obs+len(lost)+drops != tc.jobs+1 || giveUps != int64(len(lost)) {
 				t.Fatalf("unaccounted data: missing=%v tx=%d obs=%d", expected, tx, obs)
 			}
-			if len(lost) != 0 {
+			if !pressure && len(lost) != 0 {
 				t.Errorf("lossless recovery failed: %d of %d writes expired", len(lost), tc.jobs)
 			}
 		})
