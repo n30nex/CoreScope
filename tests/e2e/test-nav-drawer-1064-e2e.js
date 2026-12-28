@@ -271,6 +271,26 @@ async function edgeSwipe(page, x0, y0, x1, y1, steps) {
     assert(!open, 'drawer opened on touch swipe from x=10 — first 24px must be reserved for iOS back-swipe');
   });
 
+  await step('(k) a missing build-info.js leaves the drawer usable with its neutral label', async () => {
+    const page = await wideCtx.newPage();
+    try {
+      await page.route('**/build-info.js*', route => route.abort());
+      await page.goto(BASE + '/#/packets', { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => !!window.__navDrawer);
+      const state = await page.evaluate(() => {
+        window.__navDrawer.open();
+        return {
+          open: window.__navDrawer.isOpen(),
+          label: document.querySelector('[data-nav-drawer-version]').textContent,
+        };
+      });
+      assert(state.open, 'optional version information blocked navigation');
+      assert(state.label === 'CoreScope', 'expected the neutral version label');
+    } finally {
+      await page.close();
+    }
+  });
+
   await wideCtx.close();
 
   // ── Narrow viewport (Option A): drawer disabled ──
