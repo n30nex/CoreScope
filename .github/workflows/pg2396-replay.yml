@@ -53,7 +53,7 @@ jobs:
             -e CORESCOPE_READER -e CORESCOPE_READER_PASSWORD \
             -v "$PWD/scripts/postgres-roles.sh:/roles.sh:ro" \
             postgres:17-alpine sh /roles.sh
-          PGPASSWORD="$CORESCOPE_WRITER_PASSWORD" python3 -u scripts/api-bench/pg2396_roundtrip.py "$RUNNER_TEMP"
+          PGPASSWORD="$CORESCOPE_WRITER_PASSWORD" python3 -u scripts/api-bench/pg2396_roundtrip.py "$RUNNER_TEMP" 2>&1 | tee "$RUNNER_TEMP/roundtrip.log"
       - name: Verify ingest parity and replay 3s and 60s outages
         if: success() || failure()
         working-directory: cmd/ingestor
@@ -64,3 +64,16 @@ jobs:
           set -euo pipefail
           "$RUNNER_TEMP/probe" -test.v -test.timeout 5m -test.run '^(TestReplayPG2396|TestIngestSameOnBothBackends|TestInsertRetryHoldsAfterTransientObservationFailure)$' | tee "$RUNNER_TEMP/probe.log"
           grep -q 'REPLAY outage=.*submitted=389' "$RUNNER_TEMP/probe.log"
+      - name: Report migration and recovery separately
+        if: always()
+        run: |
+          {
+            echo "### Migration checks"
+            echo '~~~'
+            grep -E 'observations, transmissions|verify: all |^copy seconds|^verify seconds' "$RUNNER_TEMP/roundtrip.log" || echo "No migration result"
+            echo '~~~'
+            echo "### Recovery checks"
+            echo '~~~'
+            grep -E 'REPLAY outage|lossless recovery|--- (PASS|FAIL|SKIP): Test' "$RUNNER_TEMP/probe.log" || echo "No recovery result"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
