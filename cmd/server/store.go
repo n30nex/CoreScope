@@ -1740,6 +1740,7 @@ func (s *PacketStore) loadBackgroundChunks() {
 	// criterion.
 	s.mu.RLock()
 	loadedCount := int64(len(s.packets))
+	maxLoadedID := s.maxTxID
 	s.mu.RUnlock()
 
 	var ratio float64
@@ -1762,7 +1763,8 @@ func (s *PacketStore) loadBackgroundChunks() {
 				since = edge.Unix()
 			}
 			var expected int64
-			if err := s.db.conn.QueryRow(countQuery, since).Scan(&expected); err == nil {
+			// Rows beyond the store cursor belong to the next poll.
+			if err := s.db.conn.QueryRow(countQuery+" AND id <= ?", since, maxLoadedID).Scan(&expected); err == nil {
 				short = loadedCount < expected
 			}
 		}
