@@ -17,6 +17,7 @@ package main
 // production code is absent — that is the red-commit contract.
 
 import (
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -202,5 +203,35 @@ func TestBackgroundLoadAtMemoryLimit(t *testing.T) {
 				t.Fatal("a query before the cap must still reach older rows in SQL")
 			}
 		})
+	}
+}
+
+// An arrival after the initial scan belongs to the poller, not the fill.
+func TestBackgroundLoadAtMemoryLimitWithPendingArrival(t *testing.T) {
+	now := time.Now().UTC()
+	path := filepath.Join(t.TempDir(), "arrival.db")
+	createTestDBWithLastSeen(t, path, 1, 1, now.Unix(), time.Minute, time.Minute)
+	db, err := OpenDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.conn.Close()
+	s := NewPacketStore(db, &PacketStoreConfig{RetentionHours: 168, HotStartupHours: 1, MaxMemoryMB: 1})
+	if err := s.LoadChunked(500); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.Exec("INSERT INTO transmissions (hash, first_seen, last_seen) VALUES (?, ?, ?)",
+		"pending", now.Format(time.RFC3339), now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	s.trackedBytes = 1 << 20
+	s.loadBackgroundChunks()
+	if !s.backgroundLoadDone.Load() || s.backgroundLoadFailed.Load() || s.LoadCoverageRatio() != 0.5 {
+		t.Fatalf("pending arrival misreported as a gap: %s", s.BackgroundLoadError())
 	}
 }
