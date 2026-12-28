@@ -150,3 +150,57 @@ func TestConfig_DBLoadChunkSize(t *testing.T) {
 		t.Fatalf("DBLoadChunkSize() configured = %d, want 2500", got)
 	}
 }
+
+// A full cache can end background fill without covering all retained history.
+// Missing rows inside the attempted window must still trigger the #1690 gate.
+func TestBackgroundLoadAtMemoryLimit(t *testing.T) {
+	now := time.Now().UTC()
+	path := filepath.Join(t.TempDir(), "capped.db")
+	seedTestDBRows(t, path, 3, 1, func(i int) (string, int64) {
+		seen := now.Add(-48 * time.Hour)
+		if i == 3 {
+			seen = now.Add(-time.Minute)
+		}
+		return seen.Format(time.RFC3339), seen.Unix()
+	})
+	for _, tc := range []struct {
+		name      string
+		lastSeen  bool
+		shortRead bool
+	}{
+		{"last_seen", true, false},
+		{"first_seen", false, false},
+		{"missed rows in attempted window", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := OpenDB(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.conn.Close()
+			db.hasLastSeen = tc.lastSeen
+			s := NewPacketStore(db, &PacketStoreConfig{RetentionHours: 168, HotStartupHours: 1, MaxMemoryMB: 1})
+			if err := s.LoadChunked(500); err != nil {
+				t.Fatal(err)
+			}
+			if len(s.packets) != 1 || s.loadCapEdge != "" {
+				t.Fatal("expected a complete one-row hot window")
+			}
+			s.trackedBytes = 1 << 20
+			since := now.Add(-49 * time.Hour).Format(time.RFC3339)
+			if tc.shortRead {
+				s.oldestLoaded = since
+			}
+			s.loadBackgroundChunks()
+			if s.loadCapEdge == "" || s.LoadCoverageRatio() != 1.0/3 {
+				t.Fatal("expected a capped cache with one third of retained rows")
+			}
+			if s.backgroundLoadFailed.Load() != tc.shortRead || s.backgroundLoadDone.Load() == tc.shortRead {
+				t.Fatalf("done=%t failed=%t error=%q", s.backgroundLoadDone.Load(), s.backgroundLoadFailed.Load(), s.BackgroundLoadError())
+			}
+			if !tc.shortRead && s.QueryPackets(PacketQuery{Since: since, Limit: 10, Order: "ASC"}).Total != 3 {
+				t.Fatal("a query before the cap must still reach older rows in SQL")
+			}
+		})
+	}
+}
