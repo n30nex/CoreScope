@@ -61,6 +61,12 @@ func TestWaitForSchemaOtherErrorsReturnAtOnce(t *testing.T) {
 // The wait for the ingestor can outlast the budget for any single startup
 // check. Exercise the checks after the wait, not just waitForSchema itself.
 func TestOpenPostgresDBAfterSlowSchema(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires a schema wait longer than the connection deadline")
+	}
+	previousWait := schemaWait
+	schemaWait = pgOpenTimeout + 10*time.Second
+	t.Cleanup(func() { schemaWait = previousWait })
 	seed := pgSchemaSeed(t)
 	_, _, dsn := pgTestRole(t, seed, pgReadOnlyGrants...)
 	if _, err := seed.Exec("UPDATE schema_version SET version = 0 WHERE version = $1", pgschema.LatestVersion); err != nil {
