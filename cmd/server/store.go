@@ -1650,6 +1650,7 @@ func (s *PacketStore) loadBackgroundChunks() {
 
 	var chunksLoaded float64
 	var chunkErrors int
+	var cappedAt string
 	totalHoursGap := s.retentionHours - s.hotStartupHours
 	if totalHoursGap < 0 {
 		totalHoursGap = 0
@@ -1667,6 +1668,7 @@ func (s *PacketStore) loadBackgroundChunks() {
 		// until then.
 		full := s.maxMemoryMB > 0 && s.trackedBytes >= int64(s.maxMemoryMB)*1048576
 		if full && s.loadCapEdge == "" {
+			cappedAt = oldest
 			s.loadCapEdge = oldest
 		}
 		s.mu.Unlock()
@@ -1747,9 +1749,27 @@ func (s *PacketStore) loadBackgroundChunks() {
 		// Empty DB: nothing to load, treat as complete.
 		ratio = 1.0
 	}
+
+	// Keep reporting coverage against all retained rows. If the background
+	// walk itself hit the byte limit, check the window it actually attempted
+	// before calling a low ratio a failure. A cap already set by LoadChunked
+	// means even the hot window was incomplete and still needs the #1690 gate.
+	short := totalInDB > 0 && ratio < 0.90
+	if short && cappedAt != "" && chunkErrors == 0 {
+		if edge, err := time.Parse(time.RFC3339, cappedAt); err == nil && edge.After(target) {
+			var since any = cappedAt
+			if s.db.hasLastSeen {
+				since = edge.Unix()
+			}
+			var expected int64
+			if err := s.db.conn.QueryRow(countQuery, since).Scan(&expected); err == nil {
+				short = loadedCount < expected
+			}
+		}
+	}
 	s.bgErrMu.Lock()
 	s.loadCoverageRatio = ratio
-	if totalInDB > 0 && ratio < 0.90 {
+	if short {
 		s.backgroundLoadFailed.Store(true)
 		s.backgroundLoadErr = fmt.Sprintf("loaded %.1f%% of %d rows (%d in memory)",
 			ratio*100, totalInDB, loadedCount)
@@ -1762,9 +1782,8 @@ func (s *PacketStore) loadBackgroundChunks() {
 	bgErr := s.backgroundLoadErr
 	s.bgErrMu.Unlock()
 
-	// Only flip done=true when the store truly reflects the DB. Operators
-	// (and the analytics warm-up gate, #1659) read this as "no more rows
-	// to load" — making it lie was the cascading failure.
+	// The fill can finish at the memory boundary. Do not advertise
+	// observation coverage past that edge: older queries still need SQL.
 	if !s.backgroundLoadFailed.Load() {
 		s.backgroundLoadDone.Store(true)
 		s.mu.Lock()
