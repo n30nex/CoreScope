@@ -33,6 +33,13 @@ class FrameTest(unittest.TestCase):
             with self.subTest(raw=raw, packet=packet):
                 self.assertEqual(compact_db.compact_frame(raw, packet), raw)
 
+    def test_non_ascii_path_must_not_shift_the_payload(self):
+        # These characters follow the initial 12-character header probe.
+        bad = "1505AABBCCDD\u00e9\u00e9DEADBEEF"
+        good = "1500DEADBEEF"
+        for raw, packet in ((good, bad), (bad, good)):
+            self.assertEqual(compact_db.compact_frame(raw, packet), raw)
+
     def test_only_what_can_be_restored(self):
         self.assertEqual(compact_db.compact_frame("1502AABBDEADBEEF", PACKET), b"1502AABB")
         self.assertEqual(compact_db.compact_frame("1502AABB", PACKET), "1502AABB")
