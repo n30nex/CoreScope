@@ -57,8 +57,11 @@ def compact_frame(raw, packet_raw):
     # actually shorten may acquire that marker. Leave prior conversions alone.
     if not isinstance(raw, str) or not isinstance(packet_raw, str):
         return raw
+    # Offsets into Go strings count bytes. Only split ASCII frame pairs.
+    if not raw.isascii() or not packet_raw.isascii():
+        return raw
     n, m = header_prefix_len(raw), header_prefix_len(packet_raw)
-    if n and m and n < len(raw) and raw[n:] == packet_raw[m:] and raw[:n].isascii():
+    if n and m and n < len(raw) and raw[n:] == packet_raw[m:]:
         return raw[:n].encode("ascii")
     return raw
 
